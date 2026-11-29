@@ -21,11 +21,6 @@ type Collection = {
 
 type SortOption = "newest" | "oldest" | "most-litres" | "least-litres" | "highest-fat";
 
-const today = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
-
 const PAGE_SIZE = 5;
 
 export default function Home() {
@@ -59,37 +54,47 @@ export default function Home() {
     setLoading(true);
     setError("");
 
-    const farmersResult = await supabase
-      .from("farmers")
-      .select("id, name, phone")
-      .order("name", { ascending: true });
+    try {
+      const farmersResponse = await fetch("http://127.0.0.1:8000/api/farmers/");
+      if (!farmersResponse.ok) {
+        throw new Error("Could not load farmers from Django.");
+      }
+      const farmersData: Farmer[] = await farmersResponse.json();
+      setFarmers(farmersData);
 
-    if (farmersResult.error) {
-      setError("Could not load farmers: " + farmersResult.error.message);
+      const collectionsResponse = await fetch("http://127.0.0.1:8000/api/collections/");
+      if (!collectionsResponse.ok) {
+        throw new Error("Could not load collections from Django.");
+      }
+      const collectionsData = await collectionsResponse.json();
+      const formattedCollections: Collection[] = collectionsData.map(
+        (item: {
+          id: number;
+          farmer: number;
+          litres: string | number;
+          fat_percent: string | number;
+          collect_date: string;
+        }) => ({
+          id: item.id,
+          farmer_id: Number(item.farmer),
+          litres: Number(item.litres),
+          fat_percent: Number(item.fat_percent),
+          collect_date: item.collect_date,
+        })
+      );
+      setCollections(formattedCollections);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load DairyTrack data.");
+    } finally {
       setLoading(false);
-      return;
     }
-
-    setFarmers(farmersResult.data || []);
-
-    const collectionsResult = await supabase
-      .from("collections")
-      .select("id, farmer_id, litres, fat_percent, collect_date")
-      .order("collect_date", { ascending: false })
-      .order("id", { ascending: false });
-
-    if (collectionsResult.error) {
-      setError("Could not load collections: " + collectionsResult.error.message);
-    } else {
-      setCollections(collectionsResult.data || []);
-    }
-
-    setLoading(false);
   }
 
   // Set the date after the page loads in the browser.
   useEffect(() => {
-    setCollectDate(today());
+    const now = new Date();
+const localToday = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+setCollectDate(localToday);
   }, []);
 
   // Check whether a clerk is signed in.
@@ -217,25 +222,30 @@ export default function Home() {
 
     setSaving(true);
 
-    const { data, error } = await supabase
-      .from("farmers")
-      .insert({
-        name: farmerName.trim(),
-        phone: phone.trim(),
-      })
-      .select("id, name, phone")
-      .single();
+    try {
+      const response = await fetch("http://127.0.0.1:8000/api/farmers/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: farmerName.trim(), phone: phone.trim() }),
+      });
 
-    if (error) {
-      setError("Could not register farmer: " + error.message);
-    } else if (data) {
-      setFarmers((old) => [...old, data].sort((a, b) => a.name.localeCompare(b.name)));
+      const result = await response.json();
+      if (!response.ok) {
+        throw new Error(
+          typeof result === "object" ? JSON.stringify(result) : "Could not register farmer."
+        );
+      }
+
+      const newFarmer: Farmer = result;
+      setFarmers((old) => [...old, newFarmer].sort((a, b) => a.name.localeCompare(b.name)));
       setFarmerName("");
       setPhone("");
       setSuccess("Farmer registered successfully.");
+    } catch (err) {
+      setError(err instanceof Error ? "Could not register farmer: " + err.message : "Could not register farmer.");
+    } finally {
+      setSaving(false);
     }
-
-    setSaving(false);
   }
 
   async function recordCollection(e: FormEvent<HTMLFormElement>) {
@@ -250,17 +260,14 @@ export default function Home() {
       setError("Please select a farmer.");
       return;
     }
-
     if (!litres || !Number.isFinite(amount) || amount <= 0 || amount > 100) {
       setError("Litres must be greater than 0 and not more than 100.");
       return;
     }
-
     if (!fatPercent || !Number.isFinite(fat) || fat < 0 || fat > 100) {
       setError("Fat percentage must be between 0 and 100.");
       return;
     }
-
     if (!collectDate) {
       setError("Please select a collection date.");
       return;
@@ -268,29 +275,44 @@ export default function Home() {
 
     setSaving(true);
 
-    const { data, error } = await supabase
-      .from("collections")
-      .insert({
-        farmer_id: Number(selectedFarmer),
-        litres: amount,
-        fat_percent: fat,
-        collect_date: collectDate,
-      })
-      .select("id, farmer_id, litres, fat_percent, collect_date")
-      .single();
+    try {
+      const response = await fetch("http://127.0.0.1:8000/api/collections/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          farmer: Number(selectedFarmer),
+          litres: amount,
+          fat_percent: fat,
+          collect_date: collectDate,
+        }),
+      });
 
-    if (error) {
-      setError("Could not save collection: " + error.message);
-    } else if (data) {
-      setCollections((old) => [data, ...old]);
+      const result = await response.json();
+      if (!response.ok) {
+        const message = result?.litres || result?.detail || "The server could not save this collection.";
+        throw new Error(typeof message === "string" ? message : JSON.stringify(message));
+      }
+
+      const newCollection: Collection = {
+        id: result.id,
+        farmer_id: Number(result.farmer),
+        litres: Number(result.litres),
+        fat_percent: Number(result.fat_percent),
+        collect_date: result.collect_date,
+      };
+      setCollections((old) => [newCollection, ...old]);
       setSelectedFarmer("");
       setLitres("");
       setFatPercent("");
-      setCollectDate(today());
+      const now = new Date();
+      const localToday = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      setCollectDate(localToday);
       setSuccess("Milk collection saved successfully.");
+    } catch (err) {
+      setError(err instanceof Error ? "Could not save collection: " + err.message : "Could not save collection.");
+    } finally {
+      setSaving(false);
     }
-
-    setSaving(false);
   }
 
   // Search farmers by name or phone number.
@@ -338,14 +360,49 @@ export default function Home() {
     currentPage * PAGE_SIZE
   );
 
-  const todayTotal = collections
-    .filter((c) => c.collect_date === today())
-    .reduce((sum, c) => sum + Number(c.litres), 0);
+  const [currentDate, setCurrentDate] = useState("");
+  const [weeklyActivity, setWeeklyActivity] = useState<
+    { label: string; date: string; litres: number }[]
+  >([]);
+
+  useEffect(() => {
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    setCurrentDate(todayKey);
+
+    const activity = Array.from({ length: 7 }, (_, index) => {
+      const date = new Date();
+      date.setHours(0, 0, 0, 0);
+      date.setDate(date.getDate() - (6 - index));
+      const dateKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+      const litresForDay = collections
+        .filter((collection) => collection.collect_date === dateKey)
+        .reduce((sum, collection) => sum + Number(collection.litres), 0);
+
+      return {
+        label: date.toLocaleDateString("en", { weekday: "short" }),
+        date: dateKey,
+        litres: litresForDay,
+      };
+    });
+    setWeeklyActivity(activity);
+  }, [collections]);
+
+  const todayTotal = currentDate
+    ? collections
+        .filter((c) => c.collect_date === currentDate)
+        .reduce((sum, c) => sum + Number(c.litres), 0)
+    : 0;
 
   const totalLitres = collections.reduce(
     (sum, c) => sum + Number(c.litres),
     0
   );
+
+  const weeklyMaximum = Math.max(...weeklyActivity.map((day) => day.litres), 1);
+  const averageDelivery = collections.length
+    ? totalLitres / collections.length
+    : 0;
 
   const farmerCollections = viewFarmer
     ? collections.filter((c) => c.farmer_id === viewFarmer.id)
@@ -366,91 +423,137 @@ export default function Home() {
   // LOGIN PAGE
   if (!user) {
     return (
-      <main className="min-h-screen bg-slate-100 flex items-center justify-center p-5">
-        <div className="w-full max-w-md bg-white rounded-3xl shadow-lg border border-slate-200 overflow-hidden">
-          <div className="bg-blue-950 text-white p-8 text-center">
-            <div className="text-5xl mb-3"></div>
-            <h1 className="text-3xl font-bold">DairyTrack</h1>
-            <p className="text-blue-100 mt-2">
-              Rwanda Milk Collection Management
-            </p>
-          </div>
-
-          <form onSubmit={authMode === "login" ? login : signup} className="p-8 space-y-5">
-            <div>
-              <h2 className="text-2xl font-bold text-slate-900">
-                {authMode === "login" ? "Clerk Login" : "Create Your Account"}
-              </h2>
-              <p className="text-slate-500 text-sm mt-1">
-                {authMode === "login"
-                  ? "Sign in to manage farmers and milk collections."
-                  : "Create an account to access DairyTrack."}
-              </p>
-            </div>
-
-            {error && (
-              <div role="alert" className="rounded-xl bg-red-50 border border-red-200 p-3 text-sm text-red-700">
-                {error}
+      <main className="min-h-screen bg-[#eef4f1] p-4 md:p-7 flex items-center justify-center">
+        <div className="w-full max-w-6xl overflow-hidden rounded-[2rem] bg-white shadow-2xl shadow-slate-300/60 ring-1 ring-slate-200 lg:grid lg:grid-cols-2">
+          <section className="relative min-h-[300px] overflow-hidden bg-emerald-950 text-white md:min-h-[390px] lg:min-h-[700px]">
+            <img
+              src="/dairytrack-rwanda-farm.png"
+              alt="Rwandan dairy farmer standing with a cow on a green farm"
+              className="absolute inset-0 h-full w-full object-cover"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#082f2a]/95 via-[#082f2a]/35 to-[#082f2a]/10" />
+            <div className="relative z-10 flex h-full min-h-[300px] flex-col justify-between p-7 md:min-h-[390px] md:p-10 lg:min-h-[700px] lg:p-12">
+              <div className="inline-flex w-fit items-center gap-3 rounded-2xl border border-white/25 bg-white/15 px-4 py-3 backdrop-blur-md">
+                <span className="text-3xl">🥛</span>
+                <div>
+                  <p className="text-lg font-extrabold tracking-wide">DairyTrack</p>
+                  <p className="text-[11px] uppercase tracking-[0.2em] text-emerald-100">Made for dairy centres</p>
+                </div>
               </div>
-            )}
-
-            <div>
-              <label className="block text-sm font-semibold mb-2">
-                Email address
-              </label>
-              <input
-                required
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Enter your email"
-                className="w-full rounded-xl border border-slate-300 p-3 outline-none focus:ring-2 focus:ring-blue-700"
-              />
+              <div className="max-w-lg pb-2">
+                <span className="inline-flex rounded-full border border-emerald-200/40 bg-emerald-300/15 px-3 py-1.5 text-xs font-bold uppercase tracking-[0.18em] text-emerald-100 backdrop-blur">
+                  Rwanda • Dairy Agriculture
+                </span>
+                <h1 className="mt-5 text-3xl font-black leading-tight tracking-tight sm:text-4xl lg:text-5xl">
+                  Better records.<br />Stronger dairy communities.
+                </h1>
+                <p className="mt-4 max-w-md text-sm leading-7 text-white/90 md:text-base">
+                  A simple digital workspace to register farmers, record milk deliveries and follow the daily activity of your collection centre.
+                </p>
+                <div className="mt-7 flex flex-wrap gap-3 text-xs font-semibold text-white/95">
+                  <span className="rounded-full bg-white/15 px-3 py-2 backdrop-blur">✓ Farmer records</span>
+                  <span className="rounded-full bg-white/15 px-3 py-2 backdrop-blur">✓ Milk tracking</span>
+                  <span className="rounded-full bg-white/15 px-3 py-2 backdrop-blur">✓ Centre insights</span>
+                </div>
+              </div>
             </div>
+          </section>
 
-            <div>
-              <label className="block text-sm font-semibold mb-2">
-                Password
-              </label>
-              <input
-                required
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your password"
-                className="w-full rounded-xl border border-slate-300 p-3 outline-none focus:ring-2 focus:ring-blue-700"
-              />
+          <section className="flex items-center justify-center px-6 py-9 sm:px-10 lg:px-12 lg:py-14">
+            <div className="w-full max-w-md">
+              <div className="mb-8">
+                <p className="text-xs font-extrabold uppercase tracking-[0.22em] text-emerald-700">
+                  {authMode === "login" ? "Welcome back" : "Join DairyTrack"}
+                </p>
+                <h2 className="mt-3 text-3xl font-black tracking-tight text-slate-900">
+                  {authMode === "login" ? "Sign in to your centre" : "Create your account"}
+                </h2>
+                <p className="mt-2 text-sm leading-6 text-slate-500">
+                  {authMode === "login"
+                    ? "Enter your details below to continue to your milk collection dashboard."
+                    : "Set up your account to start managing your dairy collection records."}
+                </p>
+              </div>
+
+              {error && (
+                <div role="alert" className="mb-5 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                  {error}
+                </div>
+              )}
+              {success && (
+                <div role="status" className="mb-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
+                  {success}
+                </div>
+              )}
+
+              <form onSubmit={authMode === "login" ? login : signup} className="space-y-5">
+                <div>
+                  <label className="mb-2 block text-sm font-bold text-slate-700">Email address</label>
+                  <input
+                    required
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    autoComplete="email"
+                    className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:bg-white focus:ring-4 focus:ring-emerald-100"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-sm font-bold text-slate-700">Password</label>
+                  <input
+                    required
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    autoComplete={authMode === "login" ? "current-password" : "new-password"}
+                    className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:bg-white focus:ring-4 focus:ring-emerald-100"
+                  />
+                  {authMode === "signup" && (
+                    <p className="mt-2 text-xs text-slate-500">Use at least 6 characters.</p>
+                  )}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={authLoading}
+                  className="group flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-800 to-emerald-600 px-5 py-4 font-extrabold text-white shadow-lg shadow-emerald-900/20 transition hover:-translate-y-0.5 hover:from-emerald-900 hover:to-emerald-700 hover:shadow-xl disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {authLoading
+                    ? (authMode === "login" ? "Signing in..." : "Creating account...")
+                    : (authMode === "login" ? "Sign In to DairyTrack" : "Create My Account")}
+                  {!authLoading && <span className="transition group-hover:translate-x-1">→</span>}
+                </button>
+              </form>
+
+              <div className="my-7 flex items-center gap-3">
+                <div className="h-px flex-1 bg-slate-200" />
+                <span className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">Secure access</span>
+                <div className="h-px flex-1 bg-slate-200" />
+              </div>
+
+              <p className="text-center text-sm text-slate-600">
+                {authMode === "login" ? "New to DairyTrack?" : "Already have an account?"}{" "}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthMode(authMode === "login" ? "signup" : "login");
+                    setError("");
+                    setSuccess("");
+                  }}
+                  className="font-extrabold text-emerald-800 underline decoration-emerald-300 decoration-2 underline-offset-4 hover:text-emerald-950"
+                >
+                  {authMode === "login" ? "Create an account" : "Sign in instead"}
+                </button>
+              </p>
+              <p className="mt-6 text-center text-xs leading-5 text-slate-400">
+                If email confirmation is enabled, confirm your email before signing in.
+              </p>
+              <p className="mt-8 text-center text-[11px] font-medium text-slate-400">© 2026 DairyTrack • Milk Collection Centre Tracker</p>
             </div>
-
-            <button
-              type="submit"
-              disabled={authLoading}
-              className="w-full rounded-xl bg-blue-950 p-3 text-white font-bold hover:bg-blue-900 disabled:opacity-50"
-            >
-              {authLoading
-                ? (authMode === "login" ? "Signing in..." : "Creating account...")
-                : (authMode === "login" ? "Sign In" : "Create Account")}
-            </button>
-
-            <p className="text-sm text-center text-slate-600">
-              {authMode === "login" ? "Don't have an account?" : "Already have an account?"}{" "}
-              <button
-                type="button"
-                onClick={() => {
-                  setAuthMode(authMode === "login" ? "signup" : "login");
-                  setError("");
-                  setSuccess("");
-                }}
-                className="font-bold text-blue-900 underline"
-              >
-                {authMode === "login" ? "Sign up" : "Sign in"}
-              </button>
-            </p>
-
-            <p className="text-xs text-slate-500 text-center">
-              Use an email address you can access. If email confirmation is enabled in Supabase, confirm your email before signing in.
-            </p>
-          </form>
+          </section>
         </div>
       </main>
     );
@@ -458,14 +561,14 @@ export default function Home() {
 
   // MAIN DASHBOARD
   return (
-    <main className="min-h-screen bg-slate-100 text-slate-800">
+    <main className="min-h-screen bg-gradient-to-br from-[#f4f8f6] via-slate-50 to-[#eaf2ef] text-slate-800">
 
       {/* NAVIGATION */}
       <nav className="bg-white border-b border-slate-200 sticky top-0 z-20">
         <div className="max-w-7xl mx-auto px-5 py-4 flex flex-wrap justify-between items-center gap-3">
           <div className="flex items-center gap-3">
-            <div className="bg-blue-950 text-white rounded-xl p-3 text-2xl">
-              
+            <div className="bg-gradient-to-br from-emerald-800 to-blue-950 text-white rounded-2xl p-3 text-2xl shadow-lg shadow-emerald-900/15">
+              🥛
             </div>
             <div>
               <h1 className="font-bold text-xl text-blue-950">DairyTrack</h1>
@@ -476,9 +579,22 @@ export default function Home() {
           </div>
 
           <div className="flex items-center gap-3 flex-wrap">
+            <span className="hidden sm:inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              Centre workspace
+            </span>
             <span className="text-sm text-slate-600">
               {user.email}
             </span>
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              disabled={loading}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-blue-950 hover:bg-blue-50 disabled:opacity-50"
+              title="Refresh dashboard data"
+            >
+              {loading ? "Refreshing..." : "↻ Refresh"}
+            </button>
             <button
               onClick={logout}
               className="rounded-xl bg-blue-950 text-white px-4 py-2 text-sm font-semibold hover:bg-blue-900"
@@ -492,10 +608,10 @@ export default function Home() {
       <div className="max-w-7xl mx-auto px-5 py-8">
 
         {/* HERO */}
-        <section className="relative overflow-hidden rounded-3xl bg-blue-950 text-white mb-10 min-h-[360px] flex items-center">
+        <section className="relative overflow-hidden rounded-[2rem] bg-blue-950 text-white mb-10 min-h-[380px] flex items-center shadow-2xl shadow-blue-950/15 ring-1 ring-white/40">
           <img
-            src="https://commons.wikimedia.org/wiki/Special:FilePath/Gukama_inka.jpg"
-            alt="Traditional cow milking in Rwanda"
+            src="/dairytrack-rwanda-farm.png"
+            alt="Rwandan dairy farmer standing with a cow on a green farm"
             className="absolute inset-0 w-full h-full object-cover opacity-35"
           />
           <div className="absolute inset-0 bg-gradient-to-r from-blue-950/95 via-blue-950/65 to-transparent" />
@@ -547,29 +663,77 @@ export default function Home() {
           </div>
 
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-              <p className="text-slate-500 font-medium">Total Farmers</p>
+            <div className="bg-white rounded-2xl border border-slate-200 border-t-4 border-t-blue-700 p-6 shadow-sm transition hover:-translate-y-1 hover:shadow-md">
+              <p className="text-slate-500 font-medium">👩🏽‍🌾 Total Farmers</p>
               <p className="text-4xl font-bold mt-4 text-blue-950">{farmers.length}</p>
               <p className="text-sm text-slate-400 mt-2">Registered suppliers</p>
             </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-              <p className="text-slate-500 font-medium">Milk Collected Today</p>
+            <div className="bg-white rounded-2xl border border-slate-200 border-t-4 border-t-emerald-500 p-6 shadow-sm transition hover:-translate-y-1 hover:shadow-md">
+              <p className="text-slate-500 font-medium">🥛 Milk Collected Today</p>
               <p className="text-4xl font-bold mt-4 text-blue-950">{todayTotal.toFixed(2)} L</p>
               <p className="text-sm text-slate-400 mt-2">Today's milk volume</p>
             </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-              <p className="text-slate-500 font-medium">Total Collections</p>
+            <div className="bg-white rounded-2xl border border-slate-200 border-t-4 border-t-amber-500 p-6 shadow-sm transition hover:-translate-y-1 hover:shadow-md">
+              <p className="text-slate-500 font-medium">🧾 Total Collections</p>
               <p className="text-4xl font-bold mt-4 text-blue-950">{collections.length}</p>
               <p className="text-sm text-slate-400 mt-2">Recorded deliveries</p>
             </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-              <p className="text-slate-500 font-medium">Total Milk Volume</p>
+            <div className="bg-white rounded-2xl border border-slate-200 border-t-4 border-t-indigo-500 p-6 shadow-sm transition hover:-translate-y-1 hover:shadow-md">
+              <p className="text-slate-500 font-medium">📊 Total Milk Volume</p>
               <p className="text-4xl font-bold mt-4 text-blue-950">{totalLitres.toFixed(2)} L</p>
               <p className="text-sm text-slate-400 mt-2">All recorded milk</p>
             </div>
+          </div>
+        </section>
+
+        {/* WEEKLY COLLECTION INSIGHTS */}
+        <section className="mb-10 grid lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-widest text-emerald-700">Collection pulse</p>
+                <h2 className="mt-1 text-xl font-bold text-blue-950">Last 7 days</h2>
+                <p className="mt-1 text-sm text-slate-500">Daily milk volume from saved collection records</p>
+              </div>
+              <span className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">Weekly overview</span>
+            </div>
+
+            <div className="flex h-44 items-end justify-between gap-2 sm:gap-4">
+              {weeklyActivity.map((day) => (
+                <div key={day.date} className="flex h-full flex-1 flex-col items-center justify-end gap-2">
+                  <span className="text-[10px] font-semibold text-slate-500 sm:text-xs">
+                    {day.litres > 0 ? `${day.litres.toFixed(1)}L` : "—"}
+                  </span>
+                  <div className="flex h-32 w-full items-end overflow-hidden rounded-t-lg bg-slate-100">
+                    <div
+                      className="w-full rounded-t-lg bg-gradient-to-t from-blue-950 to-emerald-500 transition-all duration-500"
+                      style={{ height: `${day.litres > 0 ? Math.max((day.litres / weeklyMaximum) * 100, 6) : 0}%` }}
+                      title={`${day.date}: ${day.litres.toFixed(2)} litres`}
+                    />
+                  </div>
+                  <span className="text-xs font-medium text-slate-500">{day.label}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-gradient-to-br from-blue-950 via-blue-900 to-emerald-900 p-6 text-white shadow-sm">
+            <p className="text-xs font-bold uppercase tracking-widest text-blue-200">Centre insight</p>
+            <h2 className="mt-2 text-xl font-bold">Small steps, better records.</h2>
+            <p className="mt-2 text-sm leading-6 text-blue-100">
+              Keep every delivery recorded to build a clear picture of your centre's daily activity.
+            </p>
+            <div className="mt-6 border-t border-white/20 pt-5">
+              <p className="text-sm text-blue-200">Average delivery</p>
+              <p className="mt-1 text-3xl font-bold">{averageDelivery.toFixed(2)} <span className="text-base font-medium text-blue-200">L</span></p>
+              <p className="mt-2 text-xs text-blue-200">Calculated across {collections.length} saved {collections.length === 1 ? "record" : "records"}</p>
+            </div>
+            <a href="#record" className="mt-6 inline-flex items-center rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-blue-950 transition hover:bg-blue-50">
+              + Add a collection
+            </a>
           </div>
         </section>
 
@@ -579,7 +743,7 @@ export default function Home() {
           {/* REGISTER FARMER */}
           <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
             <div className="mb-6">
-              <span className="text-3xl"></span>
+              <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-2xl">👩🏽‍🌾</span>
               <h2 className="text-xl font-bold mt-3 text-blue-950">
                 Register a Farmer
               </h2>
@@ -624,7 +788,7 @@ export default function Home() {
           {/* RECORD COLLECTION */}
           <div id="record" className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
             <div className="mb-6">
-              <span className="text-3xl"></span>
+              <span className="inline-flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-2xl">🥛</span>
               <h2 className="text-xl font-bold mt-3 text-blue-950">
                 Record Milk Collection
               </h2>
@@ -955,8 +1119,8 @@ export default function Home() {
           <div className="grid md:grid-cols-2 gap-5">
             <div className="rounded-2xl overflow-hidden bg-white shadow-sm border border-slate-200">
               <img
-                src="https://commons.wikimedia.org/wiki/Special:FilePath/Gukama_inka.jpg"
-                alt="Traditional cow milking in Rwanda"
+                src="/dairytrack-rwanda-farm.png"
+                alt="Rwandan dairy farmer standing with a cow on a green farm"
                 className="w-full h-64 object-cover"
               />
               <div className="p-5">
