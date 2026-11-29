@@ -34,12 +34,14 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 
 MILK COLLECTION CENTRE TRACKER (DairyTrack)
 CODE REVIEW REPORT
+
 Student Name: Gisubizo Sandrine
 Registration Number: 223020183
 Department: Business and Information Technology
 School: School of Business
 Project: Milk Collection Centre Tracker
 File Reviewed: backend/dairy/views.py
+
 1. Introduction
 The purpose of this code review was to check the Django views used in the DairyTrack application and identify areas that can be improved.
 2. Code Review Checklist
