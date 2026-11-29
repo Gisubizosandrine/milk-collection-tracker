@@ -18,16 +18,17 @@ load_dotenv(BASE_DIR / ".env")
 
 
 # Security settings
-SECRET_KEY = os.getenv(
-    "DJANGO_SECRET_KEY",
-    "django-insecure-local-development-key-change-before-production"
-)
+SECRET_KEY = os.getenv("SECRET_KEY")
 
-DEBUG = True
+if not SECRET_KEY:
+    raise RuntimeError("SECRET_KEY environment variable is missing.")
+
+DEBUG = os.getenv("DEBUG", "False").lower() == "true"
 
 ALLOWED_HOSTS = [
     "localhost",
     "127.0.0.1",
+    ".onrender.com",
 ]
 
 
@@ -40,7 +41,6 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
 
-    # DairyTrack applications
     "rest_framework",
     "corsheaders",
     "dairy",
@@ -83,15 +83,26 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 
 
-# Database connection: Supabase PostgreSQL
-# Uses local SQLite only if DATABASE_URL is missing.
-DATABASES = {
-    "default": dj_database_url.config(
-        default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
-        conn_max_age=600,
-        ssl_require=True,
-    )
-}
+# Database settings
+DATABASE_URL = os.getenv("DATABASE_URL")
+
+if DATABASE_URL:
+    DATABASES = {
+        "default": dj_database_url.parse(
+            DATABASE_URL,
+            conn_max_age=600,
+            ssl_require=True,
+        )
+    }
+elif DEBUG:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / "db.sqlite3",
+        }
+    }
+else:
+    raise RuntimeError("DATABASE_URL is required in production.")
 
 
 # Password validation
@@ -124,22 +135,28 @@ USE_TZ = True
 # Static files
 STATIC_URL = "static/"
 
+STATIC_ROOT = BASE_DIR / "staticfiles"
+
 
 # Default primary key
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 
-# Allow Next.js to communicate with Django
+# Vercel frontend addresses allowed to communicate with Django
 CORS_ALLOWED_ORIGINS = [
     "http://localhost:3000",
     "http://127.0.0.1:3000",
+    "https://milk-collection-tracker-nu.vercel.app",
+    "https://milk-collection-tracker-ocqrdlx5k-gisubizosandrine.vercel.app",
+]
+
+
+# Trusted frontend origins for CSRF protection
+CSRF_TRUSTED_ORIGINS = [
+    "https://milk-collection-tracker-nu.vercel.app",
     "https://milk-collection-tracker-ocqrdlx5k-gisubizosandrine.vercel.app",
 ]
 
 
 # Email configuration
-MAILERS = {
-    "default": {
-        "BACKEND": "django.core.mail.backends.console.EmailBackend",
-    },
-}
+EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"

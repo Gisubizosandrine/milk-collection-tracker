@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase";
+const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
 type Farmer = {
   id: number;
@@ -55,14 +57,14 @@ export default function Home() {
     setError("");
 
     try {
-      const farmersResponse = await fetch("http://127.0.0.1:8000/api/farmers/");
+      const farmersResponse = await fetch(`${API_BASE_URL}/api/farmers/`);
       if (!farmersResponse.ok) {
         throw new Error("Could not load farmers from Django.");
       }
       const farmersData: Farmer[] = await farmersResponse.json();
       setFarmers(farmersData);
 
-      const collectionsResponse = await fetch("http://127.0.0.1:8000/api/collections/");
+     const collectionsResponse = await fetch(`${API_BASE_URL}/api/collections/`);
       if (!collectionsResponse.ok) {
         throw new Error("Could not load collections from Django.");
       }
@@ -223,7 +225,7 @@ setCollectDate(localToday);
     setSaving(true);
 
     try {
-      const response = await fetch("http://127.0.0.1:8000/api/farmers/", {
+      const response = await fetch(`${API_BASE_URL}/api/farmers/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: farmerName.trim(), phone: phone.trim() }),
@@ -276,7 +278,7 @@ setCollectDate(localToday);
     setSaving(true);
 
     try {
-      const response = await fetch("http://127.0.0.1:8000/api/collections/", {
+      const response = await fetch(`${API_BASE_URL}/api/collections/`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
